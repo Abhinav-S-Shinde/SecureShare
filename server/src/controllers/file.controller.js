@@ -12,14 +12,59 @@ import QRCode from "qrcode";
 import { User } from '../models/user.models.js';
 import path from "path";
 
+const parseMaxDownloads = (raw) => {
+  if (raw === undefined || raw === null || raw === '' || raw === 'unlimited') {
+    return { value: null };
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return { error: 'Download limit must be a positive integer or unlimited' };
+  }
+  return { value: parsed };
+};
 
+const isDownloadLimitReached = (file) =>
+  file.maxDownloads !== null &&
+  file.maxDownloads !== undefined &&
+  file.downloadedContent >= file.maxDownloads;
+
+const claimDownloadSlot = async (Model, filter) => {
+  const updated = await Model.findOneAndUpdate(
+    {
+      ...filter,
+      status: 'active',
+      $or: [
+        { maxDownloads: null },
+        { maxDownloads: { $exists: false } },
+        { $expr: { $lt: ['$downloadedContent', '$maxDownloads'] } },
+      ],
+    },
+    { $inc: { downloadedContent: 1 } },
+    { new: true }
+  );
+
+  if (!updated) {
+    return null;
+  }
+
+  if (isDownloadLimitReached(updated)) {
+    await Model.updateOne({ _id: updated._id }, { $set: { status: 'expired' } });
+    updated.status = 'expired';
+  }
+
+  return updated;
+};
 
 const uploadFiles = async (req, res) => {
   if (!req.files || req.files.length === 0) {
     return res.status(400).json({ error: 'No files uploaded' });
   }
 
-  const { isPassword, password, hasExpiry, expiresAt } = req.body;
+  const { isPassword, password, hasExpiry, expiresAt, maxDownloads } = req.body;
+  const parsedLimit = parseMaxDownloads(maxDownloads);
+  if (parsedLimit.error) {
+    return res.status(400).json({ error: parsedLimit.error });
+  }
   const userId = req.user?.userId || req.body.userId;
 
   try {
@@ -49,6 +94,7 @@ const uploadFiles = async (req, res) => {
         expiresAt: hasExpiry === 'true'
           ? new Date(Date.now() + expiresAt * 3600000)
           : new Date(Date.now() + 10 * 24 * 3600000),
+        maxDownloads: parsedLimit.value,
         status: 'active',
         shortUrl: `/f/${shortCode}`,
         createdBy: userId,
@@ -88,7 +134,11 @@ const uploadFilesGuest = async (req, res) => {
         return res.status(400).json({ error: 'No files uploaded' });
       }
 
-      const {isPassword,password,hasExpiry,expiresAt} = req.body;
+      const { isPassword, password, hasExpiry, expiresAt, maxDownloads } = req.body;
+      const parsedLimit = parseMaxDownloads(maxDownloads);
+      if (parsedLimit.error) {
+        return res.status(400).json({ error: parsedLimit.error });
+      }
 
       try {
             const savedFiles = [];
@@ -118,6 +168,7 @@ const uploadFilesGuest = async (req, res) => {
                 expiresAt: hasExpiry === 'true'
                   ? new Date(Date.now() + expiresAt * 3600000)
                   : new Date(Date.now() + 10 * 24 * 3600000),
+                maxDownloads: parsedLimit.value,
                 status: 'active',
                 shortUrl: `/g/${shortCode}`,
                 createdBy: `guest_${username}`,
@@ -146,6 +197,7 @@ const uploadFilesGuest = async (req, res) => {
                 isPasswordProtected: f.isPasswordProtected,
                 expiresAt: f.expiresAt,
                 downloadedContent: f.downloadedContent,
+                maxDownloads: f.maxDownloads,
                 status: f.status,
                 shortUrl: f.shortUrl,
                 createdAt: f.createdAt,
@@ -168,6 +220,14 @@ const downloadInfo = async (req, res) => {
       return res.status(404).json({ error: 'File not found' });
     }
 
+    if (isDownloadLimitReached(file)) {
+      if (file.status !== 'expired') {
+        file.status = 'expired';
+        await file.save();
+      }
+      return res.status(410).json({ error: 'This file has reached its download limit and is no longer available' });
+    }
+
     if (file.status !== 'active') {
       return res.status(403).json({ error: 'This file is not available for download' });
     }
@@ -177,41 +237,45 @@ const downloadInfo = async (req, res) => {
     }
 
     let downloadUrl = null;
+    let activeFile = file;
     if (!file.isPasswordProtected) {
+      activeFile = await claimDownloadSlot(File, { _id: file._id });
+      if (!activeFile) {
+        return res.status(410).json({ error: 'This file has reached its download limit and is no longer available' });
+      }
+
       downloadUrl = await getSignedDownloadUrl({
-        key: `file-share-app/${file.name}`,
-        fileName: file.name,
+        key: `file-share-app/${activeFile.name}`,
+        fileName: activeFile.name,
         expiresIn: 24 * 60 * 60,
       }); // 24 hours
 
-      file.downloadedContent++;
-      await file.save();
-
       // Update user download count
-      const user = await User.findById(file.createdBy);
+      const user = await User.findById(activeFile.createdBy);
       if (user) {
         user.totalDownloads += 1;
         await user.save();
       }
     }
 
-    const uploader = await User.findById(file.createdBy).select("fullname");
+    const uploader = await User.findById(activeFile.createdBy).select("fullname");
 
     return res.status(200).json({
       downloadUrl,
-      id: file._id,
-      name: file.name,
-      size: file.size,
-      type: file.type || 'file',
-      path: file.isPasswordProtected ? null : file.path,
-      isPasswordProtected: file.isPasswordProtected || false,
-      expiresAt: file.expiresAt || null,
-      status: file.status || 'active',
-      shortUrl: file.shortUrl,
-      downloadedContent: file.downloadedContent,
+      id: activeFile._id,
+      name: activeFile.name,
+      size: activeFile.size,
+      type: activeFile.type || 'file',
+      path: activeFile.isPasswordProtected ? null : activeFile.path,
+      isPasswordProtected: activeFile.isPasswordProtected || false,
+      expiresAt: activeFile.expiresAt || null,
+      status: activeFile.status || 'active',
+      shortUrl: activeFile.shortUrl,
+      downloadedContent: activeFile.downloadedContent,
+      maxDownloads: activeFile.maxDownloads ?? null,
       uploadedBy: uploader?.fullname || 'Unknown',
-      createdAt: file.createdAt,
-      updatedAt: file.updatedAt
+      createdAt: activeFile.createdAt,
+      updatedAt: activeFile.updatedAt
     });
 
   } catch (error) {
@@ -229,6 +293,13 @@ const guestDownloadInfo = async (req, res) => {
     if (!file) {
       return res.status(404).json({ error: 'File not found' });
     }
+    if (isDownloadLimitReached(file)) {
+      if (file.status !== 'expired') {
+        file.status = 'expired';
+        await file.save();
+      }
+      return res.status(410).json({ error: 'This file has reached its download limit and is no longer available' });
+    }
     if (file.status !== 'active') {
       return res.status(403).json({ error: 'This file is not available for download' });
     }
@@ -236,32 +307,36 @@ const guestDownloadInfo = async (req, res) => {
       return res.status(410).json({ error: 'This file has expired' });
     }
     let downloadUrl = null;
+    let activeFile = file;
     if (!file.isPasswordProtected) {
+      activeFile = await claimDownloadSlot(GuestFile, { _id: file._id });
+      if (!activeFile) {
+        return res.status(410).json({ error: 'This file has reached its download limit and is no longer available' });
+      }
+
       downloadUrl = await getSignedDownloadUrl({
-        key: `file-share-app/${file.name}`,
-        fileName: file.name,
+        key: `file-share-app/${activeFile.name}`,
+        fileName: activeFile.name,
         expiresIn: 24 * 60 * 60,
       });
-
-      file.downloadedContent++;
-      await file.save();
     }
 
     return res.status(200).json({
       downloadUrl,
-      id: file._id,
-      name: file.name,
-      size: file.size,
-      type: file.type || 'file',
-      path: file.isPasswordProtected ? null : file.path,
-      isPasswordProtected: file.isPasswordProtected || false,
-      expiresAt: file.expiresAt || null,
-      status: file.status || 'active',
-      shortUrl: file.shortUrl,
-      downloadedContent: file.downloadedContent,
-      uploadedBy: file.createdBy,
-      createdAt: file.createdAt,
-      updatedAt: file.updatedAt
+      id: activeFile._id,
+      name: activeFile.name,
+      size: activeFile.size,
+      type: activeFile.type || 'file',
+      path: activeFile.isPasswordProtected ? null : activeFile.path,
+      isPasswordProtected: activeFile.isPasswordProtected || false,
+      expiresAt: activeFile.expiresAt || null,
+      status: activeFile.status || 'active',
+      shortUrl: activeFile.shortUrl,
+      downloadedContent: activeFile.downloadedContent,
+      maxDownloads: activeFile.maxDownloads ?? null,
+      uploadedBy: activeFile.createdBy,
+      createdAt: activeFile.createdAt,
+      updatedAt: activeFile.updatedAt
     });
 
   } catch (error) {
@@ -285,8 +360,16 @@ const downloadFile = async (req, res) => {
           return res.status(403).json({ error: 'This file is not available for download' });
         }
 
-        if (file.expiresAt && new Date(file.expiresAt) < new Date()) {
+    if (file.expiresAt && new Date(file.expiresAt) < new Date()) {
       return res.status(410).json({ error: 'This file has expired' });
+    }
+
+    if (isDownloadLimitReached(file)) {
+      if (file.status !== 'expired') {
+        file.status = 'expired';
+        await file.save();
+      }
+      return res.status(410).json({ error: 'This file has reached its download limit and is no longer available' });
     }
 
        if (file.isPasswordProtected) {
@@ -300,20 +383,22 @@ const downloadFile = async (req, res) => {
       }
     }
 
+    const activeFile = await claimDownloadSlot(File, { _id: file._id });
+    if (!activeFile) {
+      return res.status(410).json({ error: 'This file has reached its download limit and is no longer available' });
+    }
+
     const downloadUrl = await getSignedDownloadUrl({
-      key: `file-share-app/${file.name}`,
-      fileName: file.name,
+      key: `file-share-app/${activeFile.name}`,
+      fileName: activeFile.name,
       expiresIn: 24 * 60 * 60,
     });
     if (!downloadUrl) {
         return res.status(500).json({ error: 'Error generating download URL' });
     }
 
-    file.downloadedContent++;
-    await file.save();
-
     // Update user download count
-    const user = await User.findById(file.createdBy);
+    const user = await User.findById(activeFile.createdBy);
     if (user) {
       user.totalDownloads += 1;
       await user.save();
@@ -663,6 +748,14 @@ const resolveShareLink = async (req, res) => {
       return res.status(410).json({ error: "This file has expired." });
     }
 
+    if (file.status !== "active" || isDownloadLimitReached(file)) {
+      if (file.status !== "expired" && isDownloadLimitReached(file)) {
+        file.status = "expired";
+        await file.save();
+      }
+      return res.status(410).json({ error: "This file has reached its download limit." });
+    }
+
     return res.status(200).json({
       fileId: file._id,
       name: file.name,
@@ -671,6 +764,8 @@ const resolveShareLink = async (req, res) => {
       previewUrl: file.path,
       isPasswordProtected: file.isPasswordProtected || false,
       expiresAt: file.expiresAt || null,
+      downloadedContent: file.downloadedContent,
+      maxDownloads: file.maxDownloads ?? null,
       status: file.status || "active",
     });
   } catch (error) {
@@ -687,19 +782,29 @@ const verifyFilePassword = async (req, res) => {
     if (!file || !file.isPasswordProtected)
       return res.status(400).json({ success: false, error: "File not protected or not found" });
 
+    if (file.status !== 'active' || isDownloadLimitReached(file)) {
+      return res.status(410).json({ success: false, error: "This file has reached its download limit and is no longer available" });
+    }
+
+    if (file.expiresAt && new Date(file.expiresAt) < new Date()) {
+      return res.status(410).json({ success: false, error: "This file has expired" });
+    }
+
     const isMatch = await bcrypt.compare(password, file.password);
     if (!isMatch) return res.status(401).json({ success: false, error: "Incorrect password" });
 
+    const activeFile = await claimDownloadSlot(File, { _id: file._id });
+    if (!activeFile) {
+      return res.status(410).json({ success: false, error: "This file has reached its download limit and is no longer available" });
+    }
+
     const downloadUrl = await getSignedDownloadUrl({
-      key: `file-share-app/${file.name}`,
-      fileName: file.name,
+      key: `file-share-app/${activeFile.name}`,
+      fileName: activeFile.name,
       expiresIn: 24 * 60 * 60,
     });
 
-    file.downloadedContent++;
-    await file.save();
-
-    const user = await User.findById(file.createdBy);
+    const user = await User.findById(activeFile.createdBy);
     if (user) {
       user.totalDownloads += 1;
       await user.save();
@@ -709,7 +814,10 @@ const verifyFilePassword = async (req, res) => {
       success: true,
       message: "Password verified",
       downloadUrl,
-      path: file.path,
+      path: activeFile.path,
+      downloadedContent: activeFile.downloadedContent,
+      maxDownloads: activeFile.maxDownloads ?? null,
+      status: activeFile.status,
     });
   } catch (error) {
     console.error("Password verification error:", error);
@@ -724,23 +832,36 @@ const verifyGuestFilePassword = async (req, res) => {
     if (!file || !file.isPasswordProtected)
       return res.status(400).json({ success: false, error: "File not protected or not found" });
 
+    if (file.status !== 'active' || isDownloadLimitReached(file)) {
+      return res.status(410).json({ success: false, error: "This file has reached its download limit and is no longer available" });
+    }
+
+    if (file.expiresAt && new Date(file.expiresAt) < new Date()) {
+      return res.status(410).json({ success: false, error: "This file has expired" });
+    }
+
     const isMatch = await bcrypt.compare(password, file.password);
     if (!isMatch) return res.status(401).json({ success: false, error: "Incorrect password" });
 
+    const activeFile = await claimDownloadSlot(GuestFile, { _id: file._id });
+    if (!activeFile) {
+      return res.status(410).json({ success: false, error: "This file has reached its download limit and is no longer available" });
+    }
+
     const downloadUrl = await getSignedDownloadUrl({
-      key: `file-share-app/${file.name}`,
-      fileName: file.name,
+      key: `file-share-app/${activeFile.name}`,
+      fileName: activeFile.name,
       expiresIn: 24 * 60 * 60,
     });
-
-    file.downloadedContent++;
-    await file.save();
 
     return res.status(200).json({
       success: true,
       message: "Password verified",
       downloadUrl,
-      path: file.path,
+      path: activeFile.path,
+      downloadedContent: activeFile.downloadedContent,
+      maxDownloads: activeFile.maxDownloads ?? null,
+      status: activeFile.status,
     });
   } catch (error) {
     console.error("Guest file password verification error:", error);

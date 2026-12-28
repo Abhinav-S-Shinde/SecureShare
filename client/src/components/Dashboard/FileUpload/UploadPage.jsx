@@ -6,6 +6,7 @@ import {
   FaLock,
   FaClock,
   FaTimes,
+  FaFire,
 } from "react-icons/fa";
 import { uploadFile, getUserFiles } from "../../../redux/slice/file/fileThunk";
 import { toast } from "react-toastify";
@@ -28,6 +29,7 @@ const FileUploader = () => {
   const [password, setPassword] = useState("");
   const [enableExpiry, setEnableExpiry] = useState(false);
   const [expiryDate, setExpiryDate] = useState("");
+  const [maxDownloads, setMaxDownloads] = useState("unlimited");
 
   const handleBrowseClick = () => {
     fileInputRef.current?.click();
@@ -98,6 +100,10 @@ const FileUploader = () => {
       formData.append("password", password);
     }
 
+    if (maxDownloads !== "unlimited") {
+      formData.append("maxDownloads", maxDownloads);
+    }
+
     try {
       await dispatch(uploadFile(formData)).unwrap();
       toast.success("Files uploaded successfully!");
@@ -106,6 +112,7 @@ const FileUploader = () => {
       setEnablePassword(false);
       setExpiryDate("");
       setEnableExpiry(false);
+      setMaxDownloads("unlimited");
       if (userId) dispatch(getUserFiles(userId));
     } catch (err) {
       toast.error(err?.error || "Upload failed");
@@ -163,7 +170,7 @@ const FileUploader = () => {
         />
       </div>
 
-      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="border border-[var(--border-color)] rounded-lg p-4 bg-[var(--primary-bg)]">
           <div className="flex items-center justify-between">
             <label
@@ -216,6 +223,46 @@ const FileUploader = () => {
               onChange={(e) => setExpiryDate(e.target.value)}
               className="mt-3 w-full px-3 py-2 text-sm rounded-lg border border-[var(--border-color)] bg-[var(--bg-color)] text-[var(--text-color)] focus:outline-none focus:border-[var(--primary-text)]"
             />
+          )}
+        </div>
+
+        <div className="border border-[var(--border-color)] rounded-lg p-4 bg-[var(--primary-bg)] sm:col-span-2 lg:col-span-1">
+          <div className="flex items-center gap-2 text-sm font-medium text-[var(--text-color)]">
+            <FaFire className="w-3.5 h-3.5 text-[var(--secondary-text)]" />
+            <span>Download limit</span>
+          </div>
+          <div
+            role="group"
+            aria-label="Download limit"
+            className="mt-3 grid grid-cols-3 gap-1.5"
+          >
+            {[
+              { value: "1", label: "1" },
+              { value: "5", label: "5" },
+              { value: "unlimited", label: "Unlimited" },
+            ].map((option) => {
+              const isSelected = maxDownloads === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setMaxDownloads(option.value)}
+                  aria-pressed={isSelected}
+                  className={`px-2 py-1.5 text-xs font-medium rounded-md border transition ${
+                    isSelected
+                      ? "bg-[var(--primary-text)] text-white border-[var(--primary-text)]"
+                      : "bg-[var(--bg-color)] text-[var(--text-color)] border-[var(--border-color)] hover:border-[var(--primary-text)]"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+          {maxDownloads === "1" && (
+            <p className="mt-2 text-xs text-[var(--secondary-text)]">
+              Burn after reading — expires after the first download.
+            </p>
           )}
         </div>
       </div>

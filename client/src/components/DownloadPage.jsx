@@ -1,7 +1,7 @@
 import { useParams } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { FaLock, FaDownload } from "react-icons/fa";
+import { FaLock, FaDownload, FaFire } from "react-icons/fa";
 
 const DownloadPage = () => {
   const { shortCode } = useParams();
@@ -21,7 +21,10 @@ const DownloadPage = () => {
           signal: controller.signal,
         });
 
-        if (!res.ok) throw new Error("File not found or expired.");
+        if (!res.ok) {
+          const errData = await res.json().catch(() => null);
+          throw new Error(errData?.error || "File not found or expired.");
+        }
 
         const data = await res.json();
         setFile(data);
@@ -76,10 +79,13 @@ const DownloadPage = () => {
           ...prev,
           downloadUrl: result.downloadUrl || prev?.downloadUrl,
           path: result.path || prev?.path,
+          downloadedContent: result.downloadedContent ?? prev?.downloadedContent,
+          maxDownloads: result.maxDownloads ?? prev?.maxDownloads,
+          status: result.status || prev?.status,
         }));
         setIsVerified(true);
       } else {
-        toast.error("Incorrect password. Try again.");
+        toast.error(result.error || "Incorrect password. Try again.");
       }
     } catch (err) {
       toast.error("Something went wrong. Please try again.");
@@ -183,7 +189,33 @@ const DownloadPage = () => {
               {file.type}
             </dd>
           </div>
+          {file.maxDownloads != null && (
+            <div className="flex justify-between gap-2">
+              <dt className="text-[var(--secondary-text)]">Downloads</dt>
+              <dd className="text-[var(--text-color)] font-medium">
+                {file.downloadedContent ?? 0} / {file.maxDownloads}
+              </dd>
+            </div>
+          )}
         </dl>
+
+        {file.maxDownloads != null &&
+          (file.downloadedContent ?? 0) >= file.maxDownloads && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-300">
+              <FaFire className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+              <span>
+                This link has reached its download limit and is now expired.
+                Save the file before closing this page.
+              </span>
+            </div>
+          )}
+
+        {isProtected && !isVerified && file.maxDownloads === 1 && (
+          <div className="flex items-start gap-2 rounded-lg border border-[var(--border-color)] bg-[var(--primary-bg)] p-3 text-xs text-[var(--secondary-text)]">
+            <FaFire className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-500" />
+            <span>One-time link — expires right after this download.</span>
+          </div>
+        )}
 
         {isProtected && !isVerified ? (
           <form onSubmit={verifyFile} className="mt-2 flex flex-col gap-3">

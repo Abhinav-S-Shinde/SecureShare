@@ -22,6 +22,12 @@ const fileSchema = new Schema({
     required: true,
     default: 0,
   },
+  // ✅ Optional Download Limit (null = unlimited)
+  maxDownloads: {
+    type: Number,
+    default: null,
+    min: 1,
+  },
 
   // ✅ Optional Password Protection
   isPasswordProtected: {

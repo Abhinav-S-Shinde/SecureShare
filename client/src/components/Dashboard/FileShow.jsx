@@ -88,10 +88,15 @@ const FileShow = () => {
       .includes(searchTerm.toLowerCase());
     const typeMatch = filterType ? file.type === filterType : true;
     const daysLeft = differenceInDays(new Date(file.expiresAt), new Date());
+    const limitReached =
+      file.maxDownloads != null &&
+      (file.downloadedContent ?? 0) >= file.maxDownloads;
+    const isFileExpired =
+      daysLeft <= 0 || file.status === "expired" || limitReached;
     const statusMatch = filterStatus
       ? filterStatus === "expired"
-        ? daysLeft <= 0
-        : daysLeft > 0
+        ? isFileExpired
+        : !isFileExpired
       : true;
     return nameMatch && typeMatch && statusMatch;
   });
@@ -230,7 +235,15 @@ const FileShow = () => {
                     new Date(file.expiresAt),
                     new Date()
                   );
-                  const isExpired = daysLeft <= 0;
+                  const limitReached =
+                    file.maxDownloads != null &&
+                    (file.downloadedContent ?? 0) >= file.maxDownloads;
+                  const isExpired =
+                    daysLeft <= 0 || file.status === "expired" || limitReached;
+                  const downloadsLabel =
+                    file.maxDownloads != null
+                      ? `${file.downloadedContent ?? 0} / ${file.maxDownloads}`
+                      : `${file.downloadedContent ?? 0}`;
 
                   return (
                     <tr
@@ -245,14 +258,17 @@ const FileShow = () => {
                           {shortName(file.name)}
                         </div>
                         <div className="text-xs text-[var(--secondary-text)] md:hidden mt-0.5">
-                          {formatBytes(file.size)} · {file.downloadedContent ?? 0}{" "}
-                          downloads ·{" "}
+                          {formatBytes(file.size)} · {downloadsLabel} downloads ·{" "}
                           <span
                             className={
                               isExpired ? "text-red-500" : "text-emerald-600"
                             }
                           >
-                            {isExpired ? "Expired" : `${daysLeft}d left`}
+                            {limitReached
+                              ? "Limit reached"
+                              : isExpired
+                                ? "Expired"
+                                : `${daysLeft}d left`}
                           </span>
                         </div>
                       </td>
@@ -260,7 +276,7 @@ const FileShow = () => {
                         {formatBytes(file.size)}
                       </td>
                       <td className="hidden md:table-cell px-4 py-3 text-[var(--text-secondary)]">
-                        {file.downloadedContent ?? 0}
+                        {downloadsLabel}
                       </td>
                       <td className="hidden md:table-cell px-4 py-3">
                         <span

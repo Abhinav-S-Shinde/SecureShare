@@ -1,34 +1,32 @@
 import { useEffect, useState } from "react";
 import Header from "../HeaderComp";
+import Footer from "../Footer";
 import GuestFilePreview from "./GuestFilePreview";
 import GuestFileUpload from "./GuestFileUpload";
 
-
 const GuestHomePage = () => {
-    // This component serves as the main page for guest users to upload and preview files
-    // take files from local storage and display them
-   const [files, setFiles] = useState([]);
+  const [files, setFiles] = useState([]);
 
-useEffect(() => {
-  const storedFiles = JSON.parse(localStorage.getItem("guestFiles")) || [];
-  setFiles(storedFiles);
-}, []);
- const updateFiles = (newFiles) => {
+  useEffect(() => {
+    const storedFiles = JSON.parse(localStorage.getItem("guestFiles")) || [];
+    setFiles(storedFiles);
+  }, []);
+
+  const updateFiles = (newFiles) => {
     setFiles(newFiles);
     localStorage.setItem("guestFiles", JSON.stringify(newFiles));
   };
 
   return (
-   <div className="min-h-screen flex-1 bg-[var(--primary-bg)] text-[var(--text-color)]">
-          <Header />
-            <main className="flex-1 px-4 sm:px-6 pt-24 pb-12 max-w-screen-xl bg-[var(--primary-bg)] text-[var(--text-color)] mx-auto">
-            <GuestFileUpload guestFiles={files} updateFiles={updateFiles}/>
-        
-            <GuestFilePreview guestFiles={files} />
-            
-            </main>
-          </div>
+    <div className="min-h-screen flex flex-col bg-[var(--primary-bg)] text-[var(--text-color)]">
+      <Header />
+      <main className="flex-1 w-full max-w-screen-lg mx-auto px-4 sm:px-6 pt-24 pb-12 space-y-8">
+        <GuestFileUpload guestFiles={files} updateFiles={updateFiles} />
+        <GuestFilePreview guestFiles={files} updateFiles={updateFiles} />
+      </main>
+      <Footer />
+    </div>
   );
-}
+};
 
 export default GuestHomePage;

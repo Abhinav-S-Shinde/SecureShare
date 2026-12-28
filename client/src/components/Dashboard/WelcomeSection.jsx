@@ -1,6 +1,7 @@
 import React from "react";
+import { FaCloudUploadAlt } from "react-icons/fa";
 
-const WelcomeSection = ({ user }) => {
+const WelcomeSection = ({ user, onUploadClick }) => {
   const getGreeting = () => {
     const hour = new Date().getHours();
     if (hour >= 5 && hour < 12) return "Good morning";
@@ -9,30 +10,27 @@ const WelcomeSection = ({ user }) => {
     return "Good night";
   };
 
-  const greeting = getGreeting();
-
   return (
-    <section
-      className="relative overflow-hidden rounded-2xl p-8 mb-6 text-[var(--text-on-primary)] animate-fade-in"
-      style={{
-        background: "var(--gradient-bg)", // dynamic gradient via theme
-      }}
-    >
-      <div className="relative z-10 flex items-center gap-6 flex-wrap">
-        <img
-          src={user?.profilePic}
-          alt="Profile"
-          className="w-20 h-20 rounded-full border-4 border-white shadow"
-        />
-        <div>
-          <h1 className="text-2xl font-bold">{greeting}, {user?.fullname}! ✨</h1>
-          <p className="opacity-90">{user?.email}</p>
-          <p className="opacity-70 text-sm">@{user?.username}</p>
-        </div>
+    <section className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-sm">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-color)]">
+          {getGreeting()}, {user?.fullname || "there"}
+        </h1>
+        <p className="mt-1 text-sm text-[var(--secondary-text)]">
+          {user?.email}
+        </p>
       </div>
 
-      {/* Floating gradient light effect */}
-      <div className="absolute -top-1/2 -right-1/2 w-[200%] h-[200%] bg-[radial-gradient(circle,rgba(255,255,255,0.1)_0%,transparent_70%)] animate-floating pointer-events-none" />
+      {onUploadClick && (
+        <button
+          type="button"
+          onClick={onUploadClick}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold bg-[var(--primary-text)] text-white hover:opacity-90 transition shrink-0"
+        >
+          <FaCloudUploadAlt className="w-4 h-4" />
+          Upload files
+        </button>
+      )}
     </section>
   );
 };

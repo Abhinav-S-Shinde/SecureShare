@@ -8,9 +8,10 @@ const UserProfile = () => {
 
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [newUsername, setNewUsername] = useState(user.username);
+  const [newUsername, setNewUsername] = useState(user?.username || "");
 
-  const handleUpdate = () => {
+  const handleUpdate = (e) => {
+    e?.preventDefault();
     dispatch(updateUser({ userId: user._id, username: newUsername }));
     setEditModalOpen(false);
   };
@@ -20,86 +21,142 @@ const UserProfile = () => {
     setDeleteModalOpen(false);
   };
 
-  return (
-    <div className="p-6 bg-white shadow-lg rounded-xl mx-auto mt-10">
-      <h2 className="text-3xl font-bold text-gray-800 mb-6">User Profile</h2>
+  const initials = (user?.fullname || "U").charAt(0).toUpperCase();
 
-      <div className="flex items-center gap-6">
-        <img
-          src={user.profilePic}
-          alt="Profile"
-          className="w-28 h-28 rounded-full border-4 border-blue-500 shadow"
-        />
-        <div className="flex-1 space-y-1">
-          <h3 className="text-xl font-semibold text-gray-900">{user.fullname}</h3>
-          <p className="text-gray-600">@{user.username}</p>
-          <p className="text-gray-700">{user.email}</p>
-          <p className="text-sm text-gray-500">
-            User ID: <span className="text-xs text-gray-700">{user._id}</span>
+  return (
+    <section className="max-w-2xl bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl p-6 sm:p-8 shadow-sm">
+      <h1 className="text-xl font-bold text-[var(--text-color)] mb-6">
+        Profile &amp; Settings
+      </h1>
+
+      <div className="flex items-center gap-4 pb-6 border-b border-[var(--border-color)]">
+        <div
+          aria-hidden="true"
+          className="w-14 h-14 rounded-full bg-[var(--primary-soft)] text-[var(--primary-text)] flex items-center justify-center text-xl font-bold shrink-0"
+        >
+          {initials}
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold text-[var(--text-color)] truncate">
+            {user?.fullname}
+          </h2>
+          <p className="text-sm text-[var(--secondary-text)] truncate">
+            @{user?.username} · {user?.email}
           </p>
         </div>
       </div>
 
-      <div className="mt-8 flex flex-col md:flex-row gap-4">
+      <dl className="py-6 space-y-3 text-sm border-b border-[var(--border-color)]">
+        <div className="flex justify-between gap-4">
+          <dt className="text-[var(--secondary-text)]">Full name</dt>
+          <dd className="text-[var(--text-color)] font-medium">{user?.fullname}</dd>
+        </div>
+        <div className="flex justify-between gap-4">
+          <dt className="text-[var(--secondary-text)]">Username</dt>
+          <dd className="text-[var(--text-color)] font-medium">@{user?.username}</dd>
+        </div>
+        <div className="flex justify-between gap-4">
+          <dt className="text-[var(--secondary-text)]">Email</dt>
+          <dd className="text-[var(--text-color)] font-medium">{user?.email}</dd>
+        </div>
+        <div className="flex justify-between gap-4">
+          <dt className="text-[var(--secondary-text)]">User ID</dt>
+          <dd className="text-[var(--secondary-text)] font-mono text-xs truncate">
+            {user?._id || user?.id}
+          </dd>
+        </div>
+      </dl>
+
+      <div className="mt-6 flex flex-col sm:flex-row gap-3">
         <button
-          onClick={() => setEditModalOpen(true)}
-          className="w-full md:w-1/2 px-4 py-2 text-white bg-blue-600 hover:bg-blue-700 rounded shadow"
+          type="button"
+          onClick={() => {
+            setNewUsername(user?.username || "");
+            setEditModalOpen(true);
+          }}
+          className="px-4 py-2.5 text-sm font-semibold rounded-lg bg-[var(--primary-text)] text-white hover:opacity-90 transition"
         >
-          Edit Profile
+          Edit username
         </button>
         <button
+          type="button"
           onClick={() => setDeleteModalOpen(true)}
-          className="w-full md:w-1/2 px-4 py-2 text-white bg-red-600 hover:bg-red-700 rounded shadow"
+          className="px-4 py-2.5 text-sm font-semibold rounded-lg border border-red-300 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition"
         >
-          Delete Account
+          Delete account
         </button>
       </div>
 
       {/* Edit Modal */}
       {editModalOpen && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
-          <div className="bg-white p-6 rounded-lg shadow-lg w-80 space-y-4">
-            <h3 className="text-xl font-semibold text-gray-800">Update Username</h3>
+        <div
+          className="fixed inset-0 bg-black/50 flex justify-center items-center p-4 z-50"
+          onClick={() => setEditModalOpen(false)}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-label="Update username"
+            onSubmit={handleUpdate}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-color)] p-6 rounded-xl shadow-lg w-full max-w-sm space-y-4"
+          >
+            <h3 className="text-base font-semibold">Update username</h3>
             <input
               type="text"
               value={newUsername}
               onChange={(e) => setNewUsername(e.target.value)}
-              className="w-full px-3 py-2 border rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2 text-sm border border-[var(--border-color)] rounded-lg bg-[var(--primary-bg)] text-[var(--text-color)] focus:outline-none focus:border-[var(--primary-text)]"
+              required
             />
             <div className="flex justify-end gap-2">
               <button
+                type="button"
                 onClick={() => setEditModalOpen(false)}
-                className="px-4 py-2 bg-gray-200 rounded hover:bg-gray-300"
+                className="px-4 py-2 text-sm rounded-lg border border-[var(--border-color)] hover:bg-[var(--hover-bg-color)]"
               >
                 Cancel
               </button>
               <button
-                onClick={handleUpdate}
-                className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
+                type="submit"
+                className="px-4 py-2 text-sm font-medium bg-[var(--primary-text)] text-white rounded-lg hover:opacity-90"
               >
-                Update
+                Save
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
       {/* Delete Modal */}
       {deleteModalOpen && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
-          <div className="bg-white p-6 rounded-lg shadow-lg w-80 space-y-4">
-            <h3 className="text-xl font-semibold text-gray-800">Confirm Deletion</h3>
-            <p className="text-gray-600">Are you sure you want to delete your account?</p>
+        <div
+          className="fixed inset-0 bg-black/50 flex justify-center items-center p-4 z-50"
+          onClick={() => setDeleteModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm account deletion"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-color)] p-6 rounded-xl shadow-lg w-full max-w-sm space-y-4"
+          >
+            <h3 className="text-base font-semibold">Delete account?</h3>
+            <p className="text-sm text-[var(--secondary-text)]">
+              This action cannot be undone. Your account and settings will be removed.
+            </p>
             <div className="flex justify-end gap-2">
               <button
+                type="button"
                 onClick={() => setDeleteModalOpen(false)}
-                className="px-4 py-2 bg-gray-200 rounded hover:bg-gray-300"
+                className="px-4 py-2 text-sm rounded-lg border border-[var(--border-color)] hover:bg-[var(--hover-bg-color)]"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleDelete}
-                className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700"
+                className="px-4 py-2 text-sm font-medium bg-red-600 text-white rounded-lg hover:bg-red-700"
               >
                 Delete
               </button>
@@ -107,7 +164,7 @@ const UserProfile = () => {
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 };
 

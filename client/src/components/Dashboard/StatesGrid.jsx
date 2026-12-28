@@ -3,14 +3,14 @@ import { useDispatch, useSelector } from "react-redux";
 import { getUser } from "../../redux/slice/auth/authThunk";
 import WelcomeSection from "./WelcomeSection";
 
-const StatsGrid = () => {
+const StatsGrid = ({ setActiveTab }) => {
   const dispatch = useDispatch();
   const user = useSelector((state) => state.auth.user);
   const hasFetched = useRef(false);
 
   useEffect(() => {
-    if (user && user.id && !hasFetched.current) {
-      dispatch(getUser(user.id));
+    if (user && (user.id || user._id) && !hasFetched.current) {
+      dispatch(getUser(user.id || user._id));
       hasFetched.current = true;
     }
   }, [user, dispatch]);
@@ -19,63 +19,50 @@ const StatsGrid = () => {
     {
       title: "Total Uploads",
       value: user?.totalUploads ?? 0,
-      icon: "📤",
     },
     {
       title: "Total Downloads",
       value: user?.totalDownloads ?? 0,
-      icon: "📥",
     },
     {
-      title: "Videos Uploaded",
-      value: user?.videoCount ?? 0,
-      icon: "🎬",
-    },
-    {
-      title: "Images Uploaded",
+      title: "Images",
       value: user?.imageCount ?? 0,
-      icon: "🖼️",
     },
     {
-      title: "Documents Uploaded",
+      title: "Videos",
+      value: user?.videoCount ?? 0,
+    },
+    {
+      title: "Documents",
       value: user?.documentCount ?? 0,
-      icon: "📄",
     },
     {
       title: "Last Login",
-      value: user?.lastLogin ? new Date(user.lastLogin).toLocaleString() : "N/A",
-      icon: "⏰",
+      value: user?.lastLogin
+        ? new Date(user.lastLogin).toLocaleDateString()
+        : "N/A",
     },
-  ].filter((card) => card.value !== undefined);
+  ];
 
   return (
-    <div className="mt-6">
-      {/* Welcome Message */}
-      <WelcomeSection user={user} />
+    <div className="space-y-6">
+      <WelcomeSection
+        user={user}
+        onUploadClick={setActiveTab ? () => setActiveTab("upload") : undefined}
+      />
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {cards.map((card, index) => (
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+        {cards.map((card) => (
           <div
-            key={index}
-            className="relative p-5 rounded-xl bg-white dark:bg-gray-900 shadow-md transition hover:shadow-lg"
+            key={card.title}
+            className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl p-4 shadow-sm"
           >
-            {/* Top Gradient Border */}
-            <div className="absolute top-0 left-0 w-full h-1 rounded-t-xl bg-[var(--primary-gradient)]" />
-
-            {/* Icon */}
-            <div className="flex items-center justify-center h-full gap-10">
-              {/* <div className="w-20 h-20 mb-4 bg-[var(--primary-soft)] text-[var(--primary-text)] rounded-xl flex items-center justify-center text-xl">
-                {card.icon}
-              </div> */}
-              <div className="text-center">
-                <p className="text-2xl font-semibold text-[var(--primary-text)]">{card.value}</p>
-                <p className="text-gray-600 dark:text-gray-300 mt-1 text-sm">{card.title}</p>
-              </div>
-            </div>
-           
-
-            
+            <p className="text-xs font-medium text-[var(--secondary-text)]">
+              {card.title}
+            </p>
+            <p className="mt-1.5 text-xl font-bold text-[var(--text-color)] truncate">
+              {card.value}
+            </p>
           </div>
         ))}
       </div>

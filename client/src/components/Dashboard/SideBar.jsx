@@ -1,44 +1,65 @@
 import React from "react";
+import {
+  FaHome,
+  FaCloudUploadAlt,
+  FaFolderOpen,
+  FaCog,
+  FaSignOutAlt,
+} from "react-icons/fa";
 
 const Sidebar = ({ sidebarOpen, setSidebarOpen, setActiveTab, activeTab }) => {
   const handleTabClick = (tab) => {
     setActiveTab(tab);
-    setSidebarOpen(false); // Close on mobile
+    setSidebarOpen(false);
   };
 
   const tabs = [
-    { name: "Home", icon: "🏠", id: "home" },
-    { name: "Upload Files", icon: "📤", id: "upload" },
-    { name: "Settings", icon: "⚙️", id: "settings" },
-    { name: "Logout", icon: "🚪", id: "logout" },
+    { name: "Overview", icon: FaHome, id: "home" },
+    { name: "Upload Files", icon: FaCloudUploadAlt, id: "upload" },
+    { name: "My Files", icon: FaFolderOpen, id: "files" },
+    { name: "Profile & Settings", icon: FaCog, id: "settings" },
   ];
 
   return (
-    <div
+    <aside
       className={`fixed inset-y-0 left-0 transform ${
         sidebarOpen ? "translate-x-0" : "-translate-x-full"
-      } transition-transform duration-200 ease-in-out w-64 z-40 md:translate-x-0 md:static md:inset-0 bg-[var(--bg-color)] text-[var(--text-color)] shadow-lg py-20`}
+      } transition-transform duration-200 ease-in-out w-60 z-40 md:translate-x-0 md:static bg-[var(--bg-color)] text-[var(--text-color)] border-r border-[var(--border-color)] flex flex-col pt-20`}
     >
-      <div className="flex flex-col mt-4 h-full border-r border-[var(--border-color)]">
-        <nav className="flex-1 px-4 py-6 space-y-2">
-          {tabs.map((tab) => (
+      <nav aria-label="Dashboard navigation" className="flex-1 px-3 py-5 space-y-1">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
             <button
               key={tab.id}
+              type="button"
               onClick={() => handleTabClick(tab.id)}
-              className={`flex items-center gap-3 px-4 py-2 rounded-md text-left w-full font-medium
-                ${
-                  activeTab === tab.id
-                    ? "bg-green-600 text-white"
-                    : "hover:bg-purple-100 hover:text-purple-800 transition"
-                }`}
+              aria-current={isActive ? "page" : undefined}
+              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium text-left w-full transition ${
+                isActive
+                  ? "bg-[var(--primary-soft)] text-[var(--primary-text)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--hover-bg-color)] hover:text-[var(--text-color)]"
+              }`}
             >
-              <span>{tab.icon}</span>
+              <Icon className="w-4 h-4 shrink-0" />
               <span>{tab.name}</span>
             </button>
-          ))}
-        </nav>
+          );
+        })}
+      </nav>
+
+      <div className="p-3 border-t border-[var(--border-color)]">
+        <button
+          type="button"
+          onClick={() => handleTabClick("logout")}
+          className="flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium text-left w-full text-[var(--text-secondary)] hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition"
+        >
+          <FaSignOutAlt className="w-4 h-4 shrink-0" />
+          <span>Logout</span>
+        </button>
       </div>
-    </div>
+    </aside>
   );
 };
 

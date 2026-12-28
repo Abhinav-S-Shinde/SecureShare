@@ -1,68 +1,83 @@
 import React, { useRef, useState } from "react";
-import "./GuestFileUpload.css";
-import { useDispatch, useSelector } from "react-redux";
 import { toast } from "react-toastify";
+import {
+  FaCloudUploadAlt,
+  FaFileAlt,
+  FaLock,
+  FaClock,
+  FaTimes,
+} from "react-icons/fa";
 import axiosInstance from "../../config/axiosInstance";
 
+const formatBytes = (bytes) => {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+};
 
-const GuestFileUpload = ({guestFiles, updateFiles}) => {
+const GuestFileUpload = ({ guestFiles, updateFiles }) => {
   const fileInputRef = useRef(null);
-  const dispatch = useDispatch();
-  const [loading ,setLoading] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
 
-  const [files, setFiles] = useState(guestFiles || []);
+  const [files, setFiles] = useState([]);
   const [enablePassword, setEnablePassword] = useState(false);
   const [password, setPassword] = useState("");
   const [enableExpiry, setEnableExpiry] = useState(false);
   const [expiryDate, setExpiryDate] = useState("");
 
   const handleBrowseClick = () => {
-    fileInputRef.current.click();
+    fileInputRef.current?.click();
   };
 
   const handleFiles = (fileList) => {
-    const newFiles = Array.from(fileList).filter(
-      (file) => file.size <= 10 * 1024 * 1024
-    );
-    setFiles((prev) => [...prev, ...newFiles]);
-    toast.success("File(s) added!");
+    const incoming = Array.from(fileList);
+    const valid = incoming.filter((file) => file.size <= 10 * 1024 * 1024);
+    const rejected = incoming.length - valid.length;
+
+    if (rejected > 0) {
+      toast.warn(`${rejected} file(s) skipped (max size 10 MB).`);
+    }
+    if (valid.length > 0) {
+      setFiles((prev) => [...prev, ...valid]);
+      toast.success(`${valid.length} file(s) added`);
+    }
   };
 
   const handleFileInputChange = (e) => {
     handleFiles(e.target.files);
+    e.target.value = "";
   };
 
   const handleDrop = (e) => {
     e.preventDefault();
-    e.currentTarget.classList.remove("dragover");
+    setIsDragging(false);
     handleFiles(e.dataTransfer.files);
   };
 
   const handleDragOver = (e) => {
     e.preventDefault();
-    e.currentTarget.classList.add("dragover");
+    setIsDragging(true);
   };
 
   const handleDragLeave = (e) => {
     e.preventDefault();
-    e.currentTarget.classList.remove("dragover");
+    setIsDragging(false);
   };
 
   const removeFile = (index) => {
     setFiles((prev) => prev.filter((_, i) => i !== index));
-    toast.info("File removed");
   };
 
   const totalSize = files.reduce((acc, file) => acc + file.size, 0);
 
   const handleUpload = async () => {
-    setLoading(true);
     if (files.length === 0) {
-      toast.error("Please upload at least one file.");
-      setLoading(false);
+      toast.error("Please select at least one file.");
       return;
     }
 
+    setLoading(true);
     const formData = new FormData();
     files.forEach((file) => formData.append("files", file));
     formData.append("hasExpiry", enableExpiry);
@@ -80,20 +95,20 @@ const GuestFileUpload = ({guestFiles, updateFiles}) => {
     }
 
     try {
-      const response = await axiosInstance.post(
-        "/files/upload-guest",
-        formData
-      );
-      console.log("Files uploaded:", response);
-      if (response.data.message || response.data.message === "Files uploaded successfully!") {
+      const response = await axiosInstance.post("/files/upload-guest", formData);
+      if (
+        response.data.message ||
+        response.data.message === "Files uploaded successfully!"
+      ) {
         toast.success("Files uploaded successfully!");
-        const newFiles = response.data.files;
-        const updatedFiles = [...guestFiles, ...newFiles];
-
-        updateFiles(updatedFiles); // ✅ directly update parent state and localStorage
+        const newFiles = response.data.files || [];
+        const updatedFiles = [...(guestFiles || []), ...newFiles];
+        updateFiles(updatedFiles);
         setFiles([]);
-        setLoading(false);
-        // window.location.reload();
+        setPassword("");
+        setEnablePassword(false);
+        setExpiryDate("");
+        setEnableExpiry(false);
       }
     } catch (err) {
       toast.error(
@@ -102,191 +117,174 @@ const GuestFileUpload = ({guestFiles, updateFiles}) => {
           err?.message ||
           "Upload failed"
       );
+    } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="container bg-[var(--bg-color)] text-[var(--text-color)] p-6 rounded-lg shadow-md">
-      <div className="header bg-[var(--bg-color)] text-[var(--text-color)] text-center mb-6">
-        <h1 className="text-2xl font-bold text-[var(--primary-text)] mb-4">File Upload</h1>
-        <p className="font-bold text-[var(--primary-text)] mb-4">Drag & drop files or click to browse</p>
+    <section className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl p-6 sm:p-8 shadow-sm">
+      <div className="mb-6">
+        <h1 className="text-2xl font-bold tracking-tight text-[var(--text-color)]">
+          Upload &amp; share files
+        </h1>
+        <p className="mt-1 text-sm text-[var(--secondary-text)]">
+          Drop files below to generate an instant share link. No account required.
+        </p>
       </div>
 
+      {/* Dropzone */}
       <div
-        className="dropbox"
+        role="button"
+        tabIndex={0}
         onClick={handleBrowseClick}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            handleBrowseClick();
+          }
+        }}
         onDrop={handleDrop}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
+        className={`flex flex-col items-center justify-center border-2 border-dashed rounded-xl px-6 py-10 text-center cursor-pointer transition ${
+          isDragging
+            ? "border-[var(--primary-text)] bg-[var(--primary-soft)]"
+            : "border-[var(--border-color)] hover:border-[var(--primary-text)] hover:bg-[var(--hover-bg-color)]"
+        }`}
       >
-        <div className="dropbox-icon">📁</div>
-        <div className="dropbox-text">Drop files here</div>
-        <div className="dropbox-subtext">
-          Supported formats: JPG, PNG, PDF, MP4, MOV, AVI, MKV (Max 10MB)
-        </div>
-        <button
-          className="browse-btn"
-          onClick={(e) => {
-            e.stopPropagation();
-            handleBrowseClick();
-          }}
-        >
-          Browse Files
-        </button>
+        <FaCloudUploadAlt className="w-9 h-9 text-[var(--primary-text)] mb-3" />
+        <p className="text-sm font-medium text-[var(--text-color)]">
+          Drag &amp; drop files here, or{" "}
+          <span className="text-[var(--primary-text)] underline underline-offset-2">
+            browse
+          </span>
+        </p>
+        <p className="mt-1 text-xs text-[var(--secondary-text)]">
+          JPG, PNG, WebP, PDF, MP4, MOV, AVI, MKV · Max 10 MB per file
+        </p>
         <input
           type="file"
           ref={fileInputRef}
           multiple
           accept=".jpg,.jpeg,.webp,.png,.mp4,.avi,.mov,.mkv,.mk3d,.mks,.mka,.pdf"
           onChange={handleFileInputChange}
+          className="hidden"
+          aria-label="Select files to upload"
         />
       </div>
 
-      <div className="extra-options bg-[var(--bg-color)] text-[var(--text-color)] mt-6">
-        <div className="switch-container">
-          <label className="switch-label">
-            <span className="label-text">Set Password</span>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={enablePassword}
-                onChange={(e) => setEnablePassword(e.target.checked)}
-              />
-              <span className="slider"></span>
+      {/* Options */}
+      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="border border-[var(--border-color)] rounded-lg p-4 bg-[var(--primary-bg)]">
+          <div className="flex items-center justify-between">
+            <label
+              htmlFor="guest-enable-password"
+              className="flex items-center gap-2 text-sm font-medium text-[var(--text-color)] cursor-pointer"
+            >
+              <FaLock className="w-3.5 h-3.5 text-[var(--secondary-text)]" />
+              Password protection
             </label>
-          </label>
+            <input
+              id="guest-enable-password"
+              type="checkbox"
+              checked={enablePassword}
+              onChange={(e) => setEnablePassword(e.target.checked)}
+              className="h-4 w-4 accent-[var(--primary-text)] cursor-pointer"
+            />
+          </div>
           {enablePassword && (
             <input
               type="password"
-              className="password-input"
-              placeholder="Enter password"
+              placeholder="Set a password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              className="mt-3 w-full px-3 py-2 text-sm rounded-lg border border-[var(--border-color)] bg-[var(--bg-color)] text-[var(--text-color)] focus:outline-none focus:border-[var(--primary-text)]"
             />
           )}
         </div>
 
-        <div className="switch-container">
-          <label className="switch-label">
-            <span className="label-text">Set Expiry Date</span>
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={enableExpiry}
-                onChange={(e) => setEnableExpiry(e.target.checked)}
-              />
-              <span className="slider"></span>
+        <div className="border border-[var(--border-color)] rounded-lg p-4 bg-[var(--primary-bg)]">
+          <div className="flex items-center justify-between">
+            <label
+              htmlFor="guest-enable-expiry"
+              className="flex items-center gap-2 text-sm font-medium text-[var(--text-color)] cursor-pointer"
+            >
+              <FaClock className="w-3.5 h-3.5 text-[var(--secondary-text)]" />
+              Expiry date
             </label>
-          </label>
+            <input
+              id="guest-enable-expiry"
+              type="checkbox"
+              checked={enableExpiry}
+              onChange={(e) => setEnableExpiry(e.target.checked)}
+              className="h-4 w-4 accent-[var(--primary-text)] cursor-pointer"
+            />
+          </div>
           {enableExpiry && (
             <input
               type="datetime-local"
-              className="expiry-input"
               value={expiryDate}
               onChange={(e) => setExpiryDate(e.target.value)}
+              className="mt-3 w-full px-3 py-2 text-sm rounded-lg border border-[var(--border-color)] bg-[var(--bg-color)] text-[var(--text-color)] focus:outline-none focus:border-[var(--primary-text)]"
             />
           )}
         </div>
       </div>
 
+      {/* Selected files list */}
       {files.length > 0 && (
-        <div className="upload-stats">
-          <div className="stats-header">
-            <div className="stats-title">Upload Summary</div>
+        <div className="mt-6 space-y-3">
+          <div className="flex items-center justify-between text-xs text-[var(--secondary-text)]">
+            <span>
+              {files.length} file{files.length !== 1 ? "s" : ""} selected
+            </span>
+            <span>Total: {formatBytes(totalSize)}</span>
           </div>
-          <div className="stats-info">
-            <div className="stat-item">
-              <div className="stat-value">{files.length}</div>
-              <div className="stat-label">Files</div>
-            </div>
-            <div className="stat-item">
-              <div className="stat-value">
-                {(totalSize / 1024).toFixed(2)} KB
-              </div>
-              <div className="stat-label">Total Size</div>
-            </div>
-          </div>
-          <div className="progress-bar" style={{ marginTop: "15px" }}>
-            <div
-              className="progress-fill"
-              style={{
-                width: `${Math.min(
-                  (totalSize / (5 * 1024 * 1024)) * 100,
-                  100
-                )}%`,
-              }}
-            />
-          </div>
-        </div>
-      )}
 
-      {files.length === 0 ? (
-        <div className="empty-state">No files uploaded yet</div>
-      ) : (
-        <div className="file-previews">
-          {files.map((file, index) => (
-            <div className="file-preview" key={index}>
-              <div className="preview-img-container">
-                {file.type.startsWith("image") ? (
-                  <img
-                    src={URL.createObjectURL(file)}
-                    alt={file.name}
-                    className="preview-img"
-                  />
-                ) : file.type.startsWith("video") ? (
-                  <video
-                    src={URL.createObjectURL(file)}
-                    className="preview-video"
-                    controls
-                    muted
-                    width="100"
-                    height="80"
-                  />
-                ) : (
-                  <div className="file-icon">📄</div>
-                )}
-              </div>
-              <div className="file-info">
-                <div className="file-name" title={file.name}>
-                  {(() => {
-                    const dotIndex = file.name.lastIndexOf(".");
-                    const name = file.name.slice(0, dotIndex);
-                    const ext = file.name.slice(dotIndex);
-                    return name.length > 30
-                      ? `${name.slice(0, 27)}...${ext}`
-                      : file.name;
-                  })()}
+          <ul className="divide-y divide-[var(--border-color)] border border-[var(--border-color)] rounded-lg overflow-hidden">
+            {files.map((file, index) => (
+              <li
+                key={`${file.name}-${index}`}
+                className="flex items-center justify-between gap-3 px-4 py-2.5 bg-[var(--bg-color)]"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <FaFileAlt className="w-4 h-4 shrink-0 text-[var(--secondary-text)]" />
+                  <span className="text-sm truncate text-[var(--text-color)]" title={file.name}>
+                    {file.name}
+                  </span>
                 </div>
-                <div className="file-size">
-                  {file.size > 1024 * 1024
-                    ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
-                    : `${(file.size / 1024).toFixed(2)} KB`}
-                </div>
-                <div className="file-actions">
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className="text-xs text-[var(--secondary-text)]">
+                    {formatBytes(file.size)}
+                  </span>
                   <button
-                    className="remove-btn"
+                    type="button"
                     onClick={() => removeFile(index)}
+                    aria-label={`Remove ${file.name}`}
+                    className="p-1 rounded text-[var(--secondary-text)] hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition"
                   >
-                    Remove
+                    <FaTimes className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              </div>
-            </div>
-          ))}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
-      <div className="upload-action">
+      {/* Action */}
+      <div className="mt-6 flex justify-end">
         <button
-          className="upload-btn"
+          type="button"
           onClick={handleUpload}
           disabled={loading || files.length === 0}
+          className="px-6 py-2.5 rounded-lg text-sm font-semibold text-white bg-[var(--primary-text)] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition"
         >
-          {loading ? "Uploading..." : "Upload"}
+          {loading ? "Uploading..." : "Upload Files"}
         </button>
       </div>
-    </div>
+    </section>
   );
 };
 

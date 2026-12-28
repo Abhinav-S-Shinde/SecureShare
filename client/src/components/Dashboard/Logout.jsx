@@ -1,27 +1,23 @@
 import { useDispatch } from "react-redux";
-import {  logoutUser } from "../../redux/slice/auth/authSlice";
+import { logoutUser } from "../../redux/slice/auth/authSlice";
 import { useEffect } from "react";
 
-
 const Logout = () => {
+  const dispatch = useDispatch();
 
-    const dispatch = useDispatch();
-    
-    useEffect(()=>{
-        const logoutUserFromStorage = async () => {
-            await dispatch(logoutUser());
-            window.location.href = "/login";
-        }
-        logoutUserFromStorage();
+  useEffect(() => {
+    const logoutUserFromStorage = async () => {
+      await dispatch(logoutUser());
+      window.location.href = "/login";
+    };
+    logoutUserFromStorage();
+  }, [dispatch]);
 
-    },[dispatch])
-
-    return (
-        <div className="flex items-center justify-center min-h-screen bg-white">
-            <h1 className="text-3xl font-bold text-gray-700 animate-pulse">Logging out...</h1>
-        </div>
-    )
-
-}
+  return (
+    <div className="flex items-center justify-center py-24 text-[var(--secondary-text)] text-sm">
+      Signing out...
+    </div>
+  );
+};
 
 export default Logout;

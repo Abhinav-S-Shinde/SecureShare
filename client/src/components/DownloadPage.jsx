@@ -1,6 +1,7 @@
 import { useParams } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { toast } from "react-toastify";
+import { FaLock, FaDownload } from "react-icons/fa";
 
 const DownloadPage = () => {
   const { shortCode } = useParams();
@@ -11,85 +12,66 @@ const DownloadPage = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isVerified, setIsVerified] = useState(false);
 
-  // useEffect(() => {
-  //   fetch(`http://localhost:6600/api/files/f/${shortCode}`)
-  //     .then((res) => {
-  //       if (!res.ok) throw new Error("File not found");
-  //       return res.json();
-  //     })
-  //     .then((data) => {
-  //       setFile(data);
-  //       setIsProtected(data.isPasswordProtected);
-  //       setIsLoading(false);
+  useEffect(() => {
+    const controller = new AbortController();
 
-  //       if (data.isPasswordProtected) {
-  //         toast.info("🔒 This file is password protected. Please enter the password.");
-  //       }
-  //     })
-  //     .catch((err) => setError(err.message));
-  // }, [shortCode]);
-   useEffect(() => {
-  const controller = new AbortController();
+    const fetchFile = async () => {
+      try {
+        const res = await fetch(`http://localhost:6600/api/files/f/${shortCode}`, {
+          signal: controller.signal,
+        });
 
-  const fetchFile = async () => {
-    try {
-      const res = await fetch(`http://localhost:6600/api/files/f/${shortCode}`, {
-        signal: controller.signal,
-      });
+        if (!res.ok) throw new Error("File not found or expired.");
 
-      if (!res.ok) throw new Error("File not found");
+        const data = await res.json();
+        setFile(data);
+        setIsProtected(data.isPasswordProtected);
+        setIsLoading(false);
 
-      const data = await res.json();
-      setFile(data);
-      setIsProtected(data.isPasswordProtected);
-      setIsLoading(false);
-
-      if (data.isPasswordProtected) {
-        toast.info("🔒 This file is password protected. Please enter the password.");
+        if (data.isPasswordProtected) {
+          toast.info("This file is password protected.");
+        }
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setError(err.message);
+          setIsLoading(false);
+        }
       }
-    } catch (err) {
-      if (err.name !== "AbortError") {
-        setError(err.message);
-      }
-    }
-  };
+    };
 
-  fetchFile();
-
-  // cleanup to cancel if component unmounts or re-renders
-  return () => controller.abort();
-}, [shortCode]);
+    fetchFile();
+    return () => controller.abort();
+  }, [shortCode]);
 
   const handleDownload = () => {
-  const link = document.createElement('a');
-  link.href = file.downloadUrl;
-  link.setAttribute('download', file.name); // optional; browser may ignore if headers are set
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-};
+    const link = document.createElement("a");
+    link.href = file.downloadUrl;
+    link.setAttribute("download", file.name);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
-
-
-
-
-  const verifyFile = async () => {
+  const verifyFile = async (e) => {
+    e?.preventDefault();
     if (!password) {
       toast.warn("Please enter a password.");
       return;
     }
 
     try {
-      const res = await fetch(`http://localhost:6600/api/files/verifyFilePassword`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ shortCode, password }),
-      });
+      const res = await fetch(
+        `http://localhost:6600/api/files/verifyFilePassword`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ shortCode, password }),
+        }
+      );
 
       const result = await res.json();
-      console.log(result);
       if (result.success) {
-        toast.success("✅ Password verified! You can now download the file.");
+        toast.success("Password verified!");
         setFile((prev) => ({
           ...prev,
           downloadUrl: result.downloadUrl || prev?.downloadUrl,
@@ -97,110 +79,138 @@ const DownloadPage = () => {
         }));
         setIsVerified(true);
       } else {
-        toast.error("❌ Incorrect password. Try again.");
+        toast.error("Incorrect password. Try again.");
       }
     } catch (err) {
       toast.error("Something went wrong. Please try again.");
     }
   };
 
-  if (error) return <div className="text-red-500">{error}</div>;
-  if (isLoading || !file) return <div className="text-gray-500">Loading...</div>;
+  if (error) {
+    return (
+      <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl p-8 text-center text-sm text-red-500">
+        {error}
+      </div>
+    );
+  }
+
+  if (isLoading || !file) {
+    return (
+      <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl p-8 text-center text-sm text-[var(--secondary-text)]">
+        Loading file details...
+      </div>
+    );
+  }
 
   return (
-    <div className="w-full max-w-screen-lg mx-auto bg-[var(--bg-color)] rounded shadow-md p-4 sm:p-6 flex flex-col gap-6 lg:flex-row">
-      
-      {/* Left Column */}
-      <div className="w-full lg:w-2/3 flex flex-col gap-4">
-        <p className="text-[var(--text-color)] text-sm sm:text-base">
-          <strong>File Name:</strong> {file.name}
-        </p>
-        <div className="w-full">
-  <h2 className="text-lg font-semibold text-[var(--primary-text)] mb-2">File Preview</h2>
+    <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl p-6 sm:p-8 shadow-sm grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Preview */}
+      <div className="lg:col-span-2 flex flex-col gap-4">
+        <h1 className="text-xl font-semibold text-[var(--text-color)] break-words">
+          {file.name}
+        </h1>
 
-  {/* Protected Message */}
-  {isProtected && !isVerified ? (
-    <div className="w-full flex flex-col items-center justify-center border-2 border-dashed border-gray-400 p-6 rounded bg-gray-100 dark:bg-gray-800 text-center">
-      <img
-        src="/locked-file.svg" // Replace with your actual placeholder image path
-        alt="Protected File"
-        className="w-32 h-32 mb-4"
-      />
-      <p className="text-gray-700 dark:text-gray-200 text-base">
-        🔒 This file is password protected. Please verify to preview or download.
-      </p>
-    </div>
-  ) : (
-    <>
-      {file.type.startsWith("image/") && (
-        <img src={file.path} alt={file.name} className="w-full h-auto rounded mb-4" />
-      )}
-      {file.type.startsWith("video/") && (
-        <video controls className="w-full h-auto rounded mb-4">
-          <source src={file.path} type={file.type} />
-          Your browser does not support the video tag.
-        </video>
-      )}
-      {file.type.startsWith("audio/") && (
-        <audio controls className="w-full h-auto rounded mb-4">
-          <source src={file.path} type={file.type} />
-          Your browser does not support the audio element.
-        </audio>
-      )}
-      {file.type === "application/pdf" && (
-        <iframe src={file.path} title="PDF Preview" className="w-full h-[400px] rounded mb-4"></iframe>
-      )}
-    </>
-  )}
-</div>
-
-        <p className="text-[var(--text-color)] text-sm">
-          <strong>Uploaded by:</strong> {file.uploadedBy}
-        </p>
+        {isProtected && !isVerified ? (
+          <div className="flex flex-col items-center justify-center border border-dashed border-[var(--border-color)] rounded-xl p-10 bg-[var(--primary-bg)] text-center">
+            <div className="w-12 h-12 rounded-full bg-[var(--primary-soft)] text-[var(--primary-text)] flex items-center justify-center mb-3">
+              <FaLock className="w-5 h-5" />
+            </div>
+            <p className="text-sm font-medium text-[var(--text-color)]">
+              Password protected file
+            </p>
+            <p className="mt-1 text-xs text-[var(--secondary-text)]">
+              Enter the password to preview and download this file.
+            </p>
+          </div>
+        ) : (
+          <div className="border border-[var(--border-color)] rounded-xl overflow-hidden bg-[var(--primary-bg)] p-2">
+            {file.type.startsWith("image/") && (
+              <img
+                src={file.path}
+                alt={file.name}
+                className="max-h-[60vh] mx-auto rounded-lg"
+              />
+            )}
+            {file.type.startsWith("video/") && (
+              <video controls className="w-full max-h-[60vh] rounded-lg">
+                <source src={file.path} type={file.type} />
+              </video>
+            )}
+            {file.type.startsWith("audio/") && (
+              <audio controls className="w-full">
+                <source src={file.path} type={file.type} />
+              </audio>
+            )}
+            {file.type === "application/pdf" && (
+              <iframe
+                src={file.path}
+                title="PDF Preview"
+                className="w-full h-[60vh] rounded-lg"
+              />
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Right Column */}
-      <div className="w-full lg:w-1/3 flex flex-col gap-3 justify-start">
-        <p className="text-[var(--text-color)] text-sm sm:text-base">
-          <strong>Uploaded on:</strong> {new Date(file.createdAt).toLocaleDateString()}
-        </p>
-        <p className="text-[var(--text-color)] text-sm sm:text-base">
-          <strong>File Size:</strong> {(file.size / 1024 / 1024).toFixed(2)} MB
-        </p>
-        <p className="text-[var(--text-color)] text-sm sm:text-base">
-          <strong>File Type:</strong> {file.type}
-        </p>
+      {/* Details & Action */}
+      <aside className="flex flex-col gap-4 border-t lg:border-t-0 lg:border-l border-[var(--border-color)] pt-6 lg:pt-0 lg:pl-6">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--secondary-text)]">
+          File details
+        </h2>
 
-        {/* Password Protected UI */}
-        {isProtected && !isVerified && (
-          <>
+        <dl className="space-y-3 text-sm">
+          <div className="flex justify-between gap-2">
+            <dt className="text-[var(--secondary-text)]">Uploaded by</dt>
+            <dd className="text-[var(--text-color)] font-medium text-right">
+              {file.uploadedBy || "User"}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt className="text-[var(--secondary-text)]">Date</dt>
+            <dd className="text-[var(--text-color)] font-medium">
+              {new Date(file.createdAt).toLocaleDateString()}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt className="text-[var(--secondary-text)]">Size</dt>
+            <dd className="text-[var(--text-color)] font-medium">
+              {(file.size / 1024 / 1024).toFixed(2)} MB
+            </dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt className="text-[var(--secondary-text)]">Type</dt>
+            <dd className="text-[var(--text-color)] font-medium truncate">
+              {file.type}
+            </dd>
+          </div>
+        </dl>
+
+        {isProtected && !isVerified ? (
+          <form onSubmit={verifyFile} className="mt-2 flex flex-col gap-3">
             <input
               type="password"
-              placeholder="Enter Password"
+              placeholder="Enter password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="p-2 border rounded bg-[var(--bg-color)] text-[var(--text-color)] focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2 text-sm border border-[var(--border-color)] rounded-lg bg-[var(--primary-bg)] text-[var(--text-color)] focus:outline-none focus:border-[var(--primary-text)]"
             />
             <button
-              onClick={verifyFile}
-              className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700"
+              type="submit"
+              className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-[var(--primary-text)] text-white hover:opacity-90 transition"
             >
-              🔐 Verify Password
+              <FaLock className="w-3.5 h-3.5" /> Verify &amp; Unlock
             </button>
-          </>
-        )}
-
-        {/* Download Button */}
-        {(!isProtected || isVerified) && (
+          </form>
+        ) : (
           <button
-  onClick={handleDownload}
-  className="mt-4 w-full bg-green-600 text-white text-center px-4 py-2 rounded hover:bg-green-700"
->
-  ⬇️ Download
-</button>
-
+            type="button"
+            onClick={handleDownload}
+            className="mt-2 inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-[var(--primary-text)] text-white hover:opacity-90 transition"
+          >
+            <FaDownload className="w-3.5 h-3.5" /> Download file
+          </button>
         )}
-      </div>
+      </aside>
     </div>
   );
 };

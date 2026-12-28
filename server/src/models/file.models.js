@@ -38,6 +38,15 @@ const fileSchema = new Schema({
     type: String, // store hashed password using bcrypt
     default: null,
   },
+  // ✅ Brute-force protection (temporary lockout after repeated failed tries)
+  failedPasswordAttempts: {
+    type: Number,
+    default: 0,
+  },
+  passwordLockedUntil: {
+    type: Date,
+    default: null,
+  },
 
   // ✅ Optional Expiry
   hasExpiry: {

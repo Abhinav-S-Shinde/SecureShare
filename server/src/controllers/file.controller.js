@@ -28,7 +28,66 @@ const isDownloadLimitReached = (file) =>
   file.maxDownloads !== undefined &&
   file.downloadedContent >= file.maxDownloads;
 
-const claimDownloadSlot = async (Model, filter) => {
+const MAX_FAILED_PASSWORD_ATTEMPTS = 5;
+const PASSWORD_LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
+
+const sendPasswordLockedResponse = (res, lockedUntil, justLocked = false) => {
+  const retryAfterSeconds = Math.max(
+    1,
+    Math.ceil((new Date(lockedUntil).getTime() - Date.now()) / 1000)
+  );
+  const minutesRemaining = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  res.set("Retry-After", String(retryAfterSeconds));
+  return res.status(429).json({
+    success: false,
+    error: justLocked
+      ? `Too many failed password attempts. This file is temporarily locked for ${minutesRemaining} minute(s).`
+      : `This file is temporarily locked due to repeated failed password attempts. Try again in ${minutesRemaining} minute(s).`,
+    retryAfterSeconds,
+  });
+};
+
+const recordFailedPasswordAttempt = async (Model, file) => {
+  const now = new Date();
+  const previousLockExpired =
+    file.passwordLockedUntil && file.passwordLockedUntil <= now;
+
+  // Atomically increment failed attempts (or restart from 1 after an expired lock)
+  const updated = previousLockExpired
+    ? await Model.findOneAndUpdate(
+      { _id: file._id },
+      { $set: { failedPasswordAttempts: 1, passwordLockedUntil: null } },
+      { new: true }
+    )
+    : await Model.findOneAndUpdate(
+      { _id: file._id },
+      { $inc: { failedPasswordAttempts: 1 } },
+      { new: true }
+    );
+
+  const attempts = updated?.failedPasswordAttempts ?? 1;
+  if (attempts >= MAX_FAILED_PASSWORD_ATTEMPTS) {
+    const lockedUntil = new Date(Date.now() + PASSWORD_LOCKOUT_MS);
+    await Model.updateOne(
+      { _id: file._id },
+      { $set: { failedPasswordAttempts: 0, passwordLockedUntil: lockedUntil } }
+    );
+    return { locked: true, lockedUntil, attemptsRemaining: 0 };
+  }
+
+  return {
+    locked: false,
+    lockedUntil: null,
+    attemptsRemaining: Math.max(0, MAX_FAILED_PASSWORD_ATTEMPTS - attempts),
+  };
+};
+
+const claimDownloadSlot = async (Model, filter, { resetPasswordLock = false } = {}) => {
+  const update = { $inc: { downloadedContent: 1 } };
+  if (resetPasswordLock) {
+    update.$set = { failedPasswordAttempts: 0, passwordLockedUntil: null };
+  }
+
   const updated = await Model.findOneAndUpdate(
     {
       ...filter,
@@ -39,7 +98,7 @@ const claimDownloadSlot = async (Model, filter) => {
         { $expr: { $lt: ['$downloadedContent', '$maxDownloads'] } },
       ],
     },
-    { $inc: { downloadedContent: 1 } },
+    update,
     { new: true }
   );
 
@@ -130,85 +189,85 @@ const uploadFiles = async (req, res) => {
 };
 
 const uploadFilesGuest = async (req, res) => {
-      if(!req.files || req.files.length === 0){
-        return res.status(400).json({ error: 'No files uploaded' });
+  if (!req.files || req.files.length === 0) {
+    return res.status(400).json({ error: 'No files uploaded' });
+  }
+
+  const { isPassword, password, hasExpiry, expiresAt, maxDownloads } = req.body;
+  const parsedLimit = parseMaxDownloads(maxDownloads);
+  if (parsedLimit.error) {
+    return res.status(400).json({ error: parsedLimit.error });
+  }
+
+  try {
+    const savedFiles = [];
+
+
+    for (const file of req.files) {
+      const originalName = file.originalname;
+      const extension = path.extname(originalName);
+      const uniqueSuffix = shortid.generate();
+      const finalFileName = `${originalName.replace(/\s+/g, '_')}_${uniqueSuffix}${extension}`;
+
+      const fileUrl = await uploadToStorage({
+        key: `file-share-app/${finalFileName}`,
+        body: file.buffer,
+        contentType: file.mimetype,
+      });
+      const shortCode = shortid.generate();
+
+      const username = shortid.generate();
+
+      const fileObj = {
+        path: fileUrl,
+        name: finalFileName,
+        type: file.mimetype,
+        size: file.size,
+        hasExpiry: hasExpiry === 'true',
+        expiresAt: hasExpiry === 'true'
+          ? new Date(Date.now() + expiresAt * 3600000)
+          : new Date(Date.now() + 10 * 24 * 3600000),
+        maxDownloads: parsedLimit.value,
+        status: 'active',
+        shortUrl: `/g/${shortCode}`,
+        createdBy: `guest_${username}`,
+      };
+
+      if (isPassword === 'true') {
+        const hashedPassword = await bcrypt.hash(password, 10);
+        fileObj.password = hashedPassword;
+        fileObj.isPasswordProtected = true;
       }
 
-      const { isPassword, password, hasExpiry, expiresAt, maxDownloads } = req.body;
-      const parsedLimit = parseMaxDownloads(maxDownloads);
-      if (parsedLimit.error) {
-        return res.status(400).json({ error: parsedLimit.error });
-      }
-
-      try {
-            const savedFiles = [];
+      const newFile = new GuestFile(fileObj);
+      const savedFile = await newFile.save();
+      savedFiles.push(savedFile);
+    }
 
 
-            for(const file of req.files){
-              const originalName = file.originalname;
-              const extension = path.extname(originalName);
-              const uniqueSuffix = shortid.generate();
-              const finalFileName = `${originalName.replace(/\s+/g, '_')}_${uniqueSuffix}${extension}`;
-
-              const fileUrl = await uploadToStorage({
-                key: `file-share-app/${finalFileName}`,
-                body: file.buffer,
-                contentType: file.mimetype,
-              });
-              const shortCode = shortid.generate();
-
-              const username = shortid.generate();
-
-              const fileObj = {
-                path: fileUrl,
-                name: finalFileName,
-                type: file.mimetype,
-                size: file.size,
-                hasExpiry: hasExpiry === 'true',
-                expiresAt: hasExpiry === 'true'
-                  ? new Date(Date.now() + expiresAt * 3600000)
-                  : new Date(Date.now() + 10 * 24 * 3600000),
-                maxDownloads: parsedLimit.value,
-                status: 'active',
-                shortUrl: `/g/${shortCode}`,
-                createdBy: `guest_${username}`,
-              };
-
-              if (isPassword === 'true') {
-                const hashedPassword = await bcrypt.hash(password, 10);
-                fileObj.password = hashedPassword;
-                fileObj.isPasswordProtected = true;
-              }
-
-              const newFile = new GuestFile(fileObj);
-              const savedFile = await newFile.save();
-              savedFiles.push(savedFile);
-            }
-
-
-            return res.status(201).json({
-              message: "Files uploaded successfully",
-              files: savedFiles.map(f => ({
-                id: f._id,
-                name: f.name,
-                size: f.size,
-                type: f.type,
-                path: f.path,
-                isPasswordProtected: f.isPasswordProtected,
-                expiresAt: f.expiresAt,
-                downloadedContent: f.downloadedContent,
-                maxDownloads: f.maxDownloads,
-                status: f.status,
-                shortUrl: f.shortUrl,
-                createdAt: f.createdAt,
-                updatedAt: f.updatedAt
-              }))
-            });
-          } catch (error) {
-            console.error("Upload error:", error);
-            res.status(500).json({ message: "File upload failed" });
-          }
-        };
+    return res.status(201).json({
+      message: "Files uploaded successfully",
+      files: savedFiles.map(f => ({
+        id: f._id,
+        name: f.name,
+        size: f.size,
+        type: f.type,
+        path: f.path,
+        isPasswordProtected: f.isPasswordProtected,
+        expiresAt: f.expiresAt,
+        downloadedContent: f.downloadedContent,
+        maxDownloads: f.maxDownloads,
+        status: f.status,
+        shortUrl: f.shortUrl,
+        createdAt: f.createdAt,
+        updatedAt: f.updatedAt
+      }))
+    });
+  } catch (error) {
+    console.error("Upload error:", error);
+    res.status(500).json({ message: "File upload failed" });
+  }
+};
 
 
 const downloadInfo = async (req, res) => {
@@ -285,9 +344,9 @@ const downloadInfo = async (req, res) => {
 };
 
 const guestDownloadInfo = async (req, res) => {
-  
+
   const { shortCode } = req.params;
- 
+
   try {
     const file = await GuestFile.findOne({ shortUrl: `/g/${shortCode}` });
     if (!file) {
@@ -348,17 +407,17 @@ const guestDownloadInfo = async (req, res) => {
 
 
 const downloadFile = async (req, res) => {
-    const { fileId } = req.params;
-    const { password } = req.body;
-    try {
-        const file = await File.findById(fileId);
-        if (!file) {
-            return res.status(404).json({ error: 'File not found' });
-        }
+  const { fileId } = req.params;
+  const { password } = req.body;
+  try {
+    const file = await File.findById(fileId);
+    if (!file) {
+      return res.status(404).json({ error: 'File not found' });
+    }
 
-         if (file.status !== 'active') {
-          return res.status(403).json({ error: 'This file is not available for download' });
-        }
+    if (file.status !== 'active') {
+      return res.status(403).json({ error: 'This file is not available for download' });
+    }
 
     if (file.expiresAt && new Date(file.expiresAt) < new Date()) {
       return res.status(410).json({ error: 'This file has expired' });
@@ -372,7 +431,7 @@ const downloadFile = async (req, res) => {
       return res.status(410).json({ error: 'This file has reached its download limit and is no longer available' });
     }
 
-       if (file.isPasswordProtected) {
+    if (file.isPasswordProtected) {
       if (!password) {
         return res.status(401).json({ error: 'Password required' });
       }
@@ -394,7 +453,7 @@ const downloadFile = async (req, res) => {
       expiresIn: 24 * 60 * 60,
     });
     if (!downloadUrl) {
-        return res.status(500).json({ error: 'Error generating download URL' });
+      return res.status(500).json({ error: 'Error generating download URL' });
     }
 
     // Update user download count
@@ -406,130 +465,130 @@ const downloadFile = async (req, res) => {
 
     return res.status(200).json({ downloadUrl });
 
-       
-    }catch (error) {
-        console.error("Download error:", error);
-        return res.status(500).json({ error: 'Internal Server Error' });
-    }
+
+  } catch (error) {
+    console.error("Download error:", error);
+    return res.status(500).json({ error: 'Internal Server Error' });
+  }
 }
 
 
 const deleteFile = async (req, res) => {
-     const { fileId } = req.params;
+  const { fileId } = req.params;
 
-     try {
-        const file = await File.findById(fileId);
+  try {
+    const file = await File.findById(fileId);
 
-        if(!file){
-          return res.status(404).json({error:'File not found'});
-        }
+    if (!file) {
+      return res.status(404).json({ error: 'File not found' });
+    }
 
-        if (file.createdBy.toString() !== req.user?.userId) {
-          return res.status(403).json({ error: 'Forbidden' });
-        }
+    if (file.createdBy.toString() !== req.user?.userId) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
 
-        if(file.status==='deleted'){
-          return res.status(400).json({error:'File already deleted'});
-        }
+    if (file.status === 'deleted') {
+      return res.status(400).json({ error: 'File already deleted' });
+    }
 
-        await deleteFromStorage(`file-share-app/${file.name}`);
-        
-         await File.deleteOne({ _id: fileId });
+    await deleteFromStorage(`file-share-app/${file.name}`);
 
-        return res.status(200).json({message:'File deleted successfully'});
-     }catch(error) {
-        console.error("Delete error:", error);
-        return res.status(500).json({ error: 'Internal Server Error' });
-}
+    await File.deleteOne({ _id: fileId });
+
+    return res.status(200).json({ message: 'File deleted successfully' });
+  } catch (error) {
+    console.error("Delete error:", error);
+    return res.status(500).json({ error: 'Internal Server Error' });
+  }
 
 }
 
 const updateFileStatus = async (req, res) => {
-     const {fileId} = req.params;
-     const {status} = req.body;
+  const { fileId } = req.params;
+  const { status } = req.body;
 
-     try{
+  try {
 
-         if (!['active', 'inactive', 'expired'].includes(status)) {
-          return res.status(400).json({ error: 'Invalid status' });
-        }
+    if (!['active', 'inactive', 'expired'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status' });
+    }
 
-        const file=await File.findById(fileId);
+    const file = await File.findById(fileId);
 
-        if(!file){
-          return res.status(404).json({error:'File not found'});
-        }
+    if (!file) {
+      return res.status(404).json({ error: 'File not found' });
+    }
 
-        if (file.createdBy.toString() !== req.user?.userId) {
-          return res.status(403).json({ error: 'Forbidden' });
-        }
+    if (file.createdBy.toString() !== req.user?.userId) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
 
-        if(file.status===status){
-          return res.status(400).json({error:'File already has this status'});
-        }
+    if (file.status === status) {
+      return res.status(400).json({ error: 'File already has this status' });
+    }
 
-        file.status=status;
-        await file.save();
+    file.status = status;
+    await file.save();
 
-        return res.status(200).json({message:'File status updated successfully'});
-     }catch(error) {
-        console.error("Update error:", error);
-        return res.status(500).json({ error: 'Internal Server Error' });
-     }
+    return res.status(200).json({ message: 'File status updated successfully' });
+  } catch (error) {
+    console.error("Update error:", error);
+    return res.status(500).json({ error: 'Internal Server Error' });
+  }
 }
 
 const updateFileExpiry = async (req, res) => {
-    const fileId = req.params.fileId || req.body.fileId;
-    const { expiresAt } = req.body;
+  const fileId = req.params.fileId || req.body.fileId;
+  const { expiresAt } = req.body;
 
-    try{
-       const file=await File.findById(fileId);
-        if(!file){
-            return res.status(404).json({error:'File not found'});
-        }
-        if (file.createdBy.toString() !== req.user?.userId) {
-          return res.status(403).json({ error: 'Forbidden' });
-        }
+  try {
+    const file = await File.findById(fileId);
+    if (!file) {
+      return res.status(404).json({ error: 'File not found' });
+    }
+    if (file.createdBy.toString() !== req.user?.userId) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
 
-        if (expiresAt) {
-          file.expiresAt = new Date(Date.now() + expiresAt * 3600000); // Convert hours to milliseconds
-        }
+    if (expiresAt) {
+      file.expiresAt = new Date(Date.now() + expiresAt * 3600000); // Convert hours to milliseconds
+    }
 
-        await file.save();
+    await file.save();
 
     return res.status(200).json({ message: 'File expiry updated successfully' });
-    }catch(error) {
-        console.error("Update error:", error);
-        return res.status(500).json({ error: 'Internal Server Error' });
-    }
+  } catch (error) {
+    console.error("Update error:", error);
+    return res.status(500).json({ error: 'Internal Server Error' });
+  }
 }
 
 const updateAllFileExpiry = async (req, res) => {
-    try {
-        const files = await File.find({ createdBy: req.user?.userId });
-        if (!files || files.length === 0) {
-            return res.status(404).json({ error: 'No files found' });
-        }
-
-        const updatedFiles = [];
-        for (const file of files) {
-          if (file.status === 'deleted') continue; // Skip deleted files
-           if (file?.expiresAt && new Date(file.expiresAt) < new Date()) {
-              file.status = 'expired';
-              file.hasExpiry = true; // Keep this if expired files should still have expiry set
-          } else {
-              file.expiresAt = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000); // 10 days from now
-              file.hasExpiry = true;
-          }
-            await file.save();
-            updatedFiles.push(file);
-        }
-
-        return res.status(200).json({ message: 'All file expiries updated successfully', files: updatedFiles });
-    } catch (error) {
-        console.error("Update all expiry error:", error);
-        return res.status(500).json({ error: 'Internal Server Error' });
+  try {
+    const files = await File.find({ createdBy: req.user?.userId });
+    if (!files || files.length === 0) {
+      return res.status(404).json({ error: 'No files found' });
     }
+
+    const updatedFiles = [];
+    for (const file of files) {
+      if (file.status === 'deleted') continue; // Skip deleted files
+      if (file?.expiresAt && new Date(file.expiresAt) < new Date()) {
+        file.status = 'expired';
+        file.hasExpiry = true; // Keep this if expired files should still have expiry set
+      } else {
+        file.expiresAt = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000); // 10 days from now
+        file.hasExpiry = true;
+      }
+      await file.save();
+      updatedFiles.push(file);
+    }
+
+    return res.status(200).json({ message: 'All file expiries updated successfully', files: updatedFiles });
+  } catch (error) {
+    console.error("Update all expiry error:", error);
+    return res.status(500).json({ error: 'Internal Server Error' });
+  }
 }
 
 
@@ -645,7 +704,7 @@ const generateShareShortenLink = async (req, res) => {
     console.error('Shorten link error:', error);
     res.status(500).json({ error: 'Error generating short link' });
   }
-}; 
+};
 
 const sendLinkEmail = async (req, res) => {
   const { fileId, email } = req.body;
@@ -661,11 +720,11 @@ const sendLinkEmail = async (req, res) => {
       }
     });
 
-   const mailOptions = {
-  from: `"File Share App" <${process.env.MAIL_USER}>`,
-  to: email,
-  subject: 'Your Shared File Link',
-  html: `
+    const mailOptions = {
+      from: `"File Share App" <${process.env.MAIL_USER}>`,
+      to: email,
+      subject: 'Your Shared File Link',
+      html: `
     <div style="font-family: Arial, sans-serif; line-height: 1.6;">
       <h2>📎 You've received a file!</h2>
       <p>Hello,</p>
@@ -675,17 +734,16 @@ const sendLinkEmail = async (req, res) => {
       <p><strong>Size:</strong> ${(file.size / 1024).toFixed(2)} KB</p>
       <p><strong>Download Link:</strong></p>
       <p><a href="${file.path}" target="_blank" style="color: #3366cc;">Click here to download your file</a></p>
-      ${
-        file.expiresAt
+      ${file.expiresAt
           ? `<p><strong>Note:</strong> This link will expire on <strong>${new Date(
-              file.expiresAt
-            ).toLocaleString()}</strong>.</p>`
+            file.expiresAt
+          ).toLocaleString()}</strong>.</p>`
           : ''
-      }
+        }
       <p>Thank you for using File Share App!</p>
     </div>
   `
-};
+    };
 
 
     await transporter.sendMail(mailOptions);
@@ -790,10 +848,28 @@ const verifyFilePassword = async (req, res) => {
       return res.status(410).json({ success: false, error: "This file has expired" });
     }
 
-    const isMatch = await bcrypt.compare(password, file.password);
-    if (!isMatch) return res.status(401).json({ success: false, error: "Incorrect password" });
+    if (file.passwordLockedUntil && file.passwordLockedUntil > new Date()) {
+      return sendPasswordLockedResponse(res, file.passwordLockedUntil);
+    }
 
-    const activeFile = await claimDownloadSlot(File, { _id: file._id });
+    if (typeof password !== 'string' || !password) {
+      return res.status(400).json({ success: false, error: "Password is required" });
+    }
+
+    const isMatch = await bcrypt.compare(password, file.password);
+    if (!isMatch) {
+      const attempt = await recordFailedPasswordAttempt(File, file);
+      if (attempt.locked) {
+        return sendPasswordLockedResponse(res, attempt.lockedUntil, true);
+      }
+      return res.status(401).json({
+        success: false,
+        error: `Incorrect password. ${attempt.attemptsRemaining} attempt(s) remaining before temporary lockout.`,
+        attemptsRemaining: attempt.attemptsRemaining,
+      });
+    }
+
+    const activeFile = await claimDownloadSlot(File, { _id: file._id }, { resetPasswordLock: true });
     if (!activeFile) {
       return res.status(410).json({ success: false, error: "This file has reached its download limit and is no longer available" });
     }
@@ -840,10 +916,28 @@ const verifyGuestFilePassword = async (req, res) => {
       return res.status(410).json({ success: false, error: "This file has expired" });
     }
 
-    const isMatch = await bcrypt.compare(password, file.password);
-    if (!isMatch) return res.status(401).json({ success: false, error: "Incorrect password" });
+    if (file.passwordLockedUntil && file.passwordLockedUntil > new Date()) {
+      return sendPasswordLockedResponse(res, file.passwordLockedUntil);
+    }
 
-    const activeFile = await claimDownloadSlot(GuestFile, { _id: file._id });
+    if (typeof password !== 'string' || !password) {
+      return res.status(400).json({ success: false, error: "Password is required" });
+    }
+
+    const isMatch = await bcrypt.compare(password, file.password);
+    if (!isMatch) {
+      const attempt = await recordFailedPasswordAttempt(GuestFile, file);
+      if (attempt.locked) {
+        return sendPasswordLockedResponse(res, attempt.lockedUntil, true);
+      }
+      return res.status(401).json({
+        success: false,
+        error: `Incorrect password. ${attempt.attemptsRemaining} attempt(s) remaining before temporary lockout.`,
+        attemptsRemaining: attempt.attemptsRemaining,
+      });
+    }
+
+    const activeFile = await claimDownloadSlot(GuestFile, { _id: file._id }, { resetPasswordLock: true });
     if (!activeFile) {
       return res.status(410).json({ success: false, error: "This file has reached its download limit and is no longer available" });
     }
@@ -893,25 +987,25 @@ const getUserFiles = async (req, res) => {
 
 
 export {
-    uploadFiles,
-    downloadFile,
-    deleteFile,
-    updateFileStatus,
-    updateFileExpiry,
-    updateFilePassword,
-    searchFiles,
-    showUserFiles,
-    getFileDetails,
-    generateShareShortenLink,
-    sendLinkEmail,
-    generateQR,
-    getDownloadCount,
-    resolveShareLink,
-    verifyFilePassword,
-    getUserFiles,
-    updateAllFileExpiry,
-    downloadInfo,
-    uploadFilesGuest,
-    guestDownloadInfo,
-    verifyGuestFilePassword
+  uploadFiles,
+  downloadFile,
+  deleteFile,
+  updateFileStatus,
+  updateFileExpiry,
+  updateFilePassword,
+  searchFiles,
+  showUserFiles,
+  getFileDetails,
+  generateShareShortenLink,
+  sendLinkEmail,
+  generateQR,
+  getDownloadCount,
+  resolveShareLink,
+  verifyFilePassword,
+  getUserFiles,
+  updateAllFileExpiry,
+  downloadInfo,
+  uploadFilesGuest,
+  guestDownloadInfo,
+  verifyGuestFilePassword
 };
